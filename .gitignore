@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# IDE
+.idea/
+.vs/
+.vscode/
+
+# Data
+data/raw/
+data/processed/
+
+# PyTorch
+*.pt
+*.pth
+*.ckpt
+
+# Training outputs
+runs/
+checkpoints/
+logs/
+
+# Environment
+.env
