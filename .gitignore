@@ -13,8 +13,8 @@ venv/
 .vscode/
 
 # Data
-data/raw/
 data/processed/
+data/rejected
 
 # PyTorch
 *.pt
