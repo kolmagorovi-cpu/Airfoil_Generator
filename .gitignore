@@ -2,6 +2,14 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
 
 # Virtual environments
 .venv/
@@ -14,7 +22,11 @@ venv/
 
 # Data
 data/processed/
-data/rejected
+data/rejected/
+data/xfoil_results/
+/data/processed.zip
+/data/rejected.zip
+/data/xfoil_results.zip
 
 # PyTorch
 *.pt
@@ -28,3 +40,11 @@ logs/
 
 # Environment
 .env
+.env.*
+!.env.example
+!.env.sample
+
+# Local OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
