@@ -28,6 +28,11 @@ data/xfoil_results/
 /data/rejected.zip
 /data/xfoil_results.zip
 
+# Generated ML datasets and extracted calculation results
+/ML/datasets/
+/data/*.json
+/src/core/rejected_profiles.txt
+
 # PyTorch
 *.pt
 *.pth
