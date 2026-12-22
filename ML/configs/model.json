@@ -1,0 +1,24 @@
+{
+  "input_size": 20,
+  "output_size": 3,
+  "hidden_layers": [
+    {
+      "neurons": 128,
+      "activation": "relu",
+      "normalization": null,
+      "dropout": 0.0
+    },
+    {
+      "neurons": 128,
+      "activation": "relu",
+      "normalization": null,
+      "dropout": 0.0
+    },
+    {
+      "neurons": 64,
+      "activation": "relu",
+      "normalization": null,
+      "dropout": 0.0
+    }
+  ]
+}
