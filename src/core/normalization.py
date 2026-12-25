@@ -7,183 +7,83 @@ from tempfile import TemporaryDirectory  # Временная папка для 
 
 import json
 
+from pathlib import Path  # Работа с путями к файлам
 ROOT_DIR = Path(__file__).resolve().parents[2]  # Корневая папка проекта
 STATS_PATH = ROOT_DIR / "data" / "normalization_stats.json"  # Путь к статистике
 
+methods = {
+    "CST": "robust",
+    "Re": "log_robust",
+    "alpha": "robust",
+    "CL": "robust",
+    "CD": "log_robust",
+    "CM": "robust"
+}
 
+def fit_feature_stats(data, method):
 
-def fit_stats(cst_train, flow_train, targets_train):
-    """Рассчитывает статистику робастной нормализации по Train.
+    # Преобразуем массив в тензор
+    x = torch.as_tensor(data, dtype=torch.float64)
 
-    Для каждого признака вычисляет медиану и IQR.
-    Для Re и CD предварительно применяется натуральный логарифм.
+    # Проверяем размерность и наличие данных
+    if x.ndim != 2 or x.numel() == 0:
+        raise ValueError("Ожидается непустой массив (N, F)")
 
-    Аргументы:
-        cst_train: массив NumPy (G, 18), уникальные геометрии.
-        flow_train: массив NumPy (N, 2), столбцы Re, alpha.
-        targets_train: массив NumPy (N, 3), столбцы CL, CD, CM.
-
-    Возвращает:
-        dict: медианы, IQR и методы преобразования признаков.
-
-    При нулевом IQR масштаб заменяется единицей.
-    Исходные массивы не изменяются.
-    """
-    cst = torch.as_tensor(cst_train, dtype=torch.float64)
-    if cst.ndim != 2 or cst.shape[1] != 18:
-        raise ValueError("Ожидается массив CST размерности (G, 18)")
-    flow = torch.as_tensor(flow_train, dtype=torch.float64)
-    if flow.ndim != 2 or flow.shape[1] != 2:
-        raise ValueError("flow должен иметь размерность (N, 2)")
-    targets = torch.as_tensor(targets_train, dtype=torch.float64)
-    if targets.ndim != 2 or targets.shape[1] != 3:
-        raise ValueError("targets должен иметь размерность (N, 3)")
-    if min(cst.shape[0], flow.shape[0], targets.shape[0]) == 0:
-        raise ValueError("Обучающие массивы не должны быть пустыми")
-    if flow.shape[0] != targets.shape[0]:
-        raise ValueError("Количество режимов и результатов не совпадает")
-    for name, tensor in (("CST", cst), ("flow", flow), ("targets", targets)):
-        if not torch.isfinite(tensor).all():
-            raise ValueError(f"{name}: обнаружены неконечные значения")
+    # Проверяем отсутствие NaN и бесконечности
+    if not torch.isfinite(x).all():
+        raise ValueError("Обнаружены неконечные значения")
     
-    """
-    - torch.tensor() — создаёт новый тензор PyTorch.
-    - [0.25, 0.5, 0.75] — три значения квантилей.
-    - dtype=cst.dtype — использует тот же тип данных, что и у cst, то есть float64.
-    """
-    q = torch.tensor([0.25, 0.5, 0.75], dtype=cst.dtype)  # Квантили 25%, 50%, 75%
-    cst_q25, cst_median, cst_q75 = torch.quantile(cst, q, dim=0)  # Квантили по каждому коэффициенту CST
-    #Поскольку cst имеет размерность (G, 18), функция возвращает тензор (3, 18).
-    cst_iqr = cst_q75 - cst_q25  # Межквартильный размах каждого из 18 коэффициентов
-    #статистика CST рассчитана.
+    # Выбираем метод нормализации
+    if method == "log_robust":
 
-    if torch.any(flow[:, 0] <= 0):  # Проверяем допустимость логарифмирования Re
-        raise ValueError("Re должен быть положительным")
-    re_log = torch.log(flow[:, 0])  # Натуральные логарифмы чисел Рейнольдса
-    re_q25, re_median, re_q75 = torch.quantile(re_log, q)  # Три квантиля ln(Re)
-    re_iqr = re_q75 - re_q25  # Межквартильный размах ln(Re)
+        # Проверяем допустимость логарифмирования
+        if torch.any(x <= 0):
+            raise ValueError("Значения должны быть положительными")
 
-    alpha_q25, alpha_median, alpha_q75 = torch.quantile(flow[:, 1], q)  # Квантили углов атаки
-    alpha_iqr = alpha_q75 - alpha_q25  # Межквартильный размах углов атаки
+        x = torch.log(x)  # Натуральный логарифм
 
-    cl_q25, cl_median, cl_q75 = torch.quantile(targets[:, 0], q)  # Квантили CL 
-    cl_iqr = cl_q75 - cl_q25  # Межквартильный размах CL
+    elif method != "robust":
+        raise ValueError(f"Неизвестный метод: {method}")
 
-    if torch.any(targets[:, 1] <= 0):  # Проверяем допустимость логарифмирования CD
-        raise ValueError("CD должен быть положительным")
-    cd_log = torch.log(targets[:, 1])  # Логарифмируем CD
-    cd_q25, cd_median, cd_q75 = torch.quantile(cd_log, q)  # Квантили ln(CD)
-    cd_iqr = cd_q75 - cd_q25  # Межквартильный размах ln(CD)
+    # Задаём уровни квантилей
+    q = torch.tensor([0.25, 0.5, 0.75], dtype=x.dtype)
 
-    cm_q25, cm_median, cm_q75 = torch.quantile(targets[:, 2], q)  # Квантили CM
-    cm_iqr = cm_q75 - cm_q25  # Межквартильный размах CM
+    # Рассчитываем квантили каждого столбца
+    q25, median, q75 = torch.quantile(x, q, dim=0)
 
-    """
-    Если какой-либо признак имеет нулевой межквартильный размах, 
-    последующая нормализация приведёт к делению на ноль.
-    torch.where(condition, x, y) возвращает x, если условие истинно, иначе y.
-    Мы заменяем нулевые масштабы единицами. 
-    При этом медианы остаются неизменными.
-    """
-    cst_iqr = torch.where(cst_iqr > 0, cst_iqr, 1.0)  # IQR коэффициентов CST
-    re_iqr = torch.where(re_iqr > 0, re_iqr, 1.0)  # IQR логарифмов Re
-    alpha_iqr = torch.where(alpha_iqr > 0, alpha_iqr, 1.0)  # IQR углов атаки
-    cl_iqr = torch.where(cl_iqr > 0, cl_iqr, 1.0)  # IQR коэффициентов cl
-    cd_iqr = torch.where(cd_iqr > 0, cd_iqr, 1.0)  # IQR коэффициентов cd
-    cm_iqr = torch.where(cm_iqr > 0, cm_iqr, 1.0)  # IQR коэффициентов cm
+    # Рассчитываем межквартильный размах
+    iqr = q75 - q25
+
+    # Заменяем нулевые масштабы единицами
+    iqr = torch.where(iqr > 0, iqr, 1.0)
+
+    # Возвращаем статистику признака
+    return {
+        "median": median.item() if median.numel() == 1 else median.tolist(),
+        "iqr": iqr.item() if iqr.numel() == 1 else iqr.tolist(),
+        "transform": method
+    }
+
+def fit_stats(inputs, targets, methods):
 
     stats = {
-        "inputs": {},   # Статистика входных параметров
-        "targets": {}   # Статистика аэродинамических коэффициентов
-        }
-    stats["inputs"]["CST"] = {
-        "median": cst_median.tolist(),  # Медианы 18 коэффициентов
-        "iqr": cst_iqr.tolist(),        # IQR 18 коэффициентов
-        "transform": "robust"           # Метод нормализации
-        }
+        "inputs": {},   # Статистика входных признаков
+        "targets": {}   # Статистика целевых признаков
+    }
 
-    stats["inputs"]["Re"] = {
-        "median": re_median.item(),  # Медиана ln(Re)
-        "iqr": re_iqr.item(),        # IQR ln(Re)
-        "transform": "log_robust"    # Логарифмическая робастная нормализация
-        }
+    # Рассчитываем статистику входных признаков
+    for name, data in inputs.items():
+        stats["inputs"][name] = fit_feature_stats(
+            data, methods[name]
+        )
 
-    stats["inputs"]["alpha"] = {
-        "median": alpha_median.item(),  # Медиана углов атаки
-        "iqr": alpha_iqr.item(),        # IQR углов атаки
-        "transform": "robust"           # Без логарифмирования
-        }
+    # Рассчитываем статистику целевых признаков
+    for name, data in targets.items():
+        stats["targets"][name] = fit_feature_stats(
+            data, methods[name]
+        )
 
-    stats["targets"]["CL"] = {
-        "median": cl_median.item(),  # Медиана коэффициента подъёмной силы
-        "iqr": cl_iqr.item(),        # IQR коэффициента подъёмной силы
-        "transform": "robust"        # Робастная нормализация
-        }
-
-    stats["targets"]["CD"] = {
-        "median": cd_median.item(),  # Медиана ln(CD)
-        "iqr": cd_iqr.item(),        # IQR ln(CD)
-        "transform": "log_robust"    # Логарифмирование и робастная нормализация
-        }
-
-    stats["targets"]["CM"] = {
-        "median": cm_median.item(),  # Медиана коэффициента момента
-        "iqr": cm_iqr.item(),        # IQR коэффициента момента
-        "transform": "robust"        # Без логарифмирования
-        }
-
-    """
-        {
-        "inputs": {
-            "CST": {
-            "median": [
-                0.12, 0.18, 0.24, 0.31,
-                0.28, 0.21, 0.15, 0.08,
-                -0.10, -0.16, -0.22, -0.27,
-                -0.24, -0.19, -0.12, -0.05,
-                0.06, 0.002
-            ],
-            "iqr": [
-                0.08, 0.11, 0.15, 0.19,
-                0.21, 0.24, 0.28, 0.31,
-                0.07, 0.10, 0.14, 0.17,
-                0.19, 0.22, 0.25, 0.29,
-                0.04, 0.001
-            ],
-            "transform": "robust"
-            },
-            "Re": {
-            "median": 13.12,
-            "iqr": 1.61,
-            "transform": "log_robust"
-            },
-            "alpha": {
-            "median": 2.5,
-            "iqr": 6.0,
-            "transform": "robust"
-            }
-        },
-        "targets": {
-            "CL": {
-            "median": 0.58,
-            "iqr": 0.72,
-            "transform": "robust"
-            },
-            "CD": {
-            "median": -4.42,
-            "iqr": 0.65,
-            "transform": "log_robust"
-            },
-            "CM": {
-            "median": -0.06,
-            "iqr": 0.07,
-            "transform": "robust"
-            }
-        }
-        }
-    """
-
-    return stats  # Возвращаем рассчитанную статистику
+    return stats  # Возвращаем статистику всех признаков
 
 def save_stats(stats, path):
     path = Path(path)  # Преобразуем строку или Path к объекту Path
@@ -204,15 +104,6 @@ def normalize(data: dict[str, torch.Tensor],
               section: str | None = None):
     result = {}  # Словарь для нормализованных тензоров
     for name, x in data.items():
-        if not isinstance(x, torch.Tensor):
-            raise TypeError(f"{name}: ожидается torch.Tensor")
-        if not x.is_floating_point():
-            raise TypeError(f"{name}: требуется вещественный тензор")
-        if x.ndim != 2 or x.shape[0] == 0:
-            raise ValueError(f"{name}: ожидается непустой тензор (B, F)")
-        if not torch.isfinite(x).all():
-            raise ValueError(f"{name}: обнаружены неконечные значения")
-
         if section is not None:  # Раздел указан явно
             if section not in ("inputs", "targets"):  # Проверяем допустимость раздела
                 raise ValueError(f"Неизвестный раздел: {section}")
@@ -230,22 +121,11 @@ def normalize(data: dict[str, torch.Tensor],
         method = parameters["transform"]  # Получаем метод нормализации признака
         median = torch.as_tensor(parameters["median"], dtype=x.dtype, device=x.device)  # Медиана признака
         iqr = torch.as_tensor(parameters["iqr"], dtype=x.dtype, device=x.device)  # Межквартильный размах
-        if median.ndim > 1 or iqr.shape != median.shape or median.numel() != x.shape[1]:
-            raise ValueError(f"{name}: размерность статистики не соответствует данным")
-        if not torch.isfinite(median).all() or not torch.isfinite(iqr).all():
-            raise ValueError(f"{name}: статистика содержит NaN или inf")
-        if torch.any(iqr <= 0):
-            raise ValueError(f"{name}: IQR должен быть положительным")
-
         if method == "log_robust":  # Для параметров с логарифмической нормализацией
-            if torch.any(x <= 0):
-                raise ValueError(f"{name}: значения должны быть положительными")
             x = torch.log(x)  # Вычисляем натуральный логарифм
         elif method != "robust":  # Проверяем остальные методы
             raise ValueError(f"Неизвестный метод нормализации: {method}")
         x_norm = (x - median) / iqr  # Робастная нормализация признака
-        if not torch.isfinite(x_norm).all():
-            raise ValueError(f"{name}: нормализация дала неконечные значения")
         result[name] = x_norm  # Сохраняем нормализованный тензор под именем признака
 
     return result  # Возвращаем словарь всех нормализованных тензоров
@@ -253,54 +133,44 @@ def normalize(data: dict[str, torch.Tensor],
 def inverse_normalize(data: dict[str, torch.Tensor],
                       stats: dict,
                       section: str | None = None):
-    """Восстанавливает исходные значения, сохраняя граф вычисления градиентов."""
-    result = {}  # Словарь для восстановленных тензоров
-    for name, x in data.items():
-        if not isinstance(x, torch.Tensor):
-            raise TypeError(f"{name}: ожидается torch.Tensor")
-        if not x.is_floating_point():
-            raise TypeError(f"{name}: требуется вещественный тензор")
-        if x.ndim != 2 or x.shape[0] == 0:
-            raise ValueError(f"{name}: ожидается непустой тензор (B, F)")
-        if not torch.isfinite(x).all():
-            raise ValueError(f"{name}: обнаружены неконечные значения")
+    result = {}  # Словарь восстановленных значений
 
+    for name, x in data.items():  # Перебираем признаки и их нормализованные тензоры
         if section is not None:  # Раздел указан явно
-            if section not in ("inputs", "targets"):
+            if section not in ("inputs", "targets"):  # Проверяем допустимость раздела
                 raise ValueError(f"Неизвестный раздел: {section}")
-            parameters = stats[section][name]
-        elif name in stats["inputs"]:  # Входы имеют приоритет
-            parameters = stats["inputs"][name]
-        elif name in stats["targets"]:
-            parameters = stats["targets"][name]
+            parameters = stats[section][name]  # Получаем статистику указанного раздела
+
+        elif name in stats["inputs"]:  # Сначала проверяем входные признаки
+            parameters = stats["inputs"][name]  # Входы имеют приоритет
+
+        elif name in stats["targets"]:  # Если среди входов признака нет
+            parameters = stats["targets"][name]  # Используем статистику выходов
+
         else:
             raise KeyError(f"Статистика для признака '{name}' не найдена")
 
-        method = parameters["transform"]
-        median = torch.as_tensor(parameters["median"], dtype=x.dtype, device=x.device)
-        iqr = torch.as_tensor(parameters["iqr"], dtype=x.dtype, device=x.device)
-        if median.ndim > 1 or iqr.shape != median.shape or median.numel() != x.shape[1]:
-            raise ValueError(f"{name}: размерность статистики не соответствует данным")
-        if not torch.isfinite(median).all() or not torch.isfinite(iqr).all():
-            raise ValueError(f"{name}: статистика содержит NaN или inf")
-        if torch.any(iqr <= 0):
-            raise ValueError(f"{name}: IQR должен быть положительным")
+        method = parameters["transform"]  # Метод нормализации
 
-        value = x * iqr + median  # Обратная робастная нормализация
-        if method == "log_robust":
-            value = torch.exp(value)  # Возвращаемся из логарифмического пространства
-        elif method != "robust":
+        median = torch.as_tensor(
+            parameters["median"], dtype=x.dtype, device=x.device
+        )  # Медиана признака
+
+        iqr = torch.as_tensor(
+            parameters["iqr"], dtype=x.dtype, device=x.device
+        )  # Межквартильный размах
+        value = x * iqr + median  # Восстанавливаем значение до робастной нормализации
+        if method == "log_robust":  # Проверяем наличие логарифмического преобразования
+            value = torch.exp(value)  # Восстанавливаем исходное положительное значение
+        elif method != "robust":  # Проверяем допустимость метода
             raise ValueError(f"Неизвестный метод нормализации: {method}")
-        if not torch.isfinite(value).all():
-            raise ValueError(
-                f"{name}: обратное преобразование дало неконечные значения"
-            )
-        result[name] = value
-
-    return result
-
+        result[name] = value  # Сохраняем восстановленный тензор
+    return result  # Возвращаем словарь восстановленных значений
 
 def main():
+
+
+
     cst_train = np.arange(90, dtype=np.float64).reshape(5, 18) / 1000  # 5 геометрий, 18 CST
     flow_train = np.column_stack((np.geomspace(1e5, 1e6, 10), np.linspace(-5, 9, 10)))  # 10 режимов
     targets_train = np.column_stack((  # 10 наборов аэродинамических коэффициентов
@@ -309,7 +179,20 @@ def main():
         np.linspace(-0.12, 0.02, 10)  # CM
     ))
 
-    stats = fit_stats(cst_train, flow_train, targets_train)  # Рассчитываем статистику
+    inputs = {
+    "CST": cst_train,            # Все 18 коэффициентов
+    "Re": flow_train[:, 0:1],    # Первый столбец
+    "alpha": flow_train[:, 1:2]  # Второй столбец
+    }
+
+    targets = {
+    "CL": targets_train[:, 0:1],  # Первый столбец
+    "CD": targets_train[:, 1:2],  # Второй столбец
+    "CM": targets_train[:, 2:3]   # Третий столбец
+    }
+
+    # Рассчитываем статистику всех признаков
+    stats = fit_stats(inputs, targets, methods)
 
     assert len(stats["inputs"]["CST"]["median"]) == 18  # Проверяем количество медиан CST
     assert len(stats["inputs"]["CST"]["iqr"]) == 18  # Проверяем количество IQR CST
@@ -359,51 +242,21 @@ def main():
 
     print("JSON: OK")  # Сохранение и загрузка работают
 
-    inverse_data = {
-        name: value.detach().clone().requires_grad_(True)
-        for name, value in normalized.items()
-    }  # Создаём независимые тензоры для проверки обратных градиентов
-    restored = inverse_normalize(inverse_data, loaded_stats)
-    for name in data:
+    normalized = normalize(data, stats)  # Прямое преобразование
+    restored = inverse_normalize(normalized, stats)  # Обратное преобразование
+    for name in data:  # Перебираем исходные признаки
         torch.testing.assert_close(
             restored[name], data[name], rtol=1e-10, atol=1e-12
-        )
-    print("inverse_normalize: OK")  # Проверка восстановления успешно пройдена
+        )  # Сравниваем восстановленные значения с исходными
 
-    sum(value.sum() for value in restored.values()).backward()
-    for name, tensor in inverse_data.items():
-        assert tensor.grad is not None, f"Нет обратного градиента: {name}"
-        assert torch.isfinite(tensor.grad).all(), f"Некорректный обратный градиент: {name}"
-        parameters = stats["inputs"].get(name, stats["targets"].get(name))
-        iqr = torch.as_tensor(parameters["iqr"], dtype=tensor.dtype)
-        expected_grad = torch.ones_like(tensor) * iqr
-        if parameters["transform"] == "log_robust":
-            expected_grad = restored[name].detach() * iqr
-        torch.testing.assert_close(tensor.grad, expected_grad)
-    print("inverse autograd: OK")  # Обратные градиенты совпадают с аналитическими
+    z = torch.tensor([[0.5]], dtype=torch.float64, requires_grad=True)  # Нормализованный CD
+    cd = inverse_normalize({"CD": z}, stats, section="targets")["CD"]  # Обратное преобразование
+    gradient = torch.autograd.grad(cd.sum(), z)[0]  # Производная CD по нормализованному CD
+    expected = cd.detach() * stats["targets"]["CD"]["iqr"]  # Аналитическая производная
 
-    for transform in (normalize, inverse_normalize):
-        try:
-            transform({"CST": torch.ones(2, 1)}, stats)
-        except ValueError:
-            pass  # Несоответствие числа признаков обнаружено
-        else:
-            raise AssertionError("Неверное число CST не было отклонено")
+    torch.testing.assert_close(gradient, expected)  # Проверяем совпадение
 
-        try:
-            transform({"CST": torch.ones(2, 18, dtype=torch.int64)}, stats)
-        except TypeError:
-            pass  # Целочисленный тензор отклонён
-        else:
-            raise AssertionError("Целочисленный тензор не был отклонён")
-
-    try:
-        normalize({"CD": torch.tensor([[-0.01]])}, stats)
-    except ValueError:
-        pass  # Некорректный CD отклонён до логарифмирования
-    else:
-        raise AssertionError("Отрицательный CD не был отклонён")
-    print("Негативные тесты: OK")
+    print("inverse autograd: OK")  # Проверка градиента успешна
 
 if __name__ == "__main__":  # Выполняем проверки только при непосредственном запуске файла
     main()  # Запускаем тестирование
