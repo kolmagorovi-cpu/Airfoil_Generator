@@ -1,0 +1,13 @@
+{
+    "checkpoint_path": "ML/runs/Название_эксперимента/best.pt",
+    "device": "auto",
+    "batch_size": 4096,
+    "thresholds": {
+        "CL": 0.0,
+        "CD": 0.0,
+        "CM": 0.0
+    },
+    "save_plots": true,
+    "show_plots": true,
+    "histogram_bins": 100
+}
