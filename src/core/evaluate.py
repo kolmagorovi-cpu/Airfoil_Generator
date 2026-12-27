@@ -16,27 +16,26 @@ def calculate_errors(
     for key in targets:
         y = targets[key]  # Эталонные значения
         y_pred = predictions[key]  # Предсказанные значения
-    if y.shape != y_pred.shape:
-        raise ValueError(f"Несовпадение размерностей: {key}")
+        if y.shape != y_pred.shape:
+            raise ValueError(f"Несовпадение размерностей: {key}")
 
-    if not torch.isfinite(y).all() or not torch.isfinite(y_pred).all():
-        raise ValueError(f"Обнаружены NaN или Inf: {key}")
+        if not torch.isfinite(y).all() or not torch.isfinite(y_pred).all():
+            raise ValueError(f"Обнаружены NaN или Inf: {key}")
 
-    signed_error = y_pred - y  # Знаковая погрешность
-    absolute_error = torch.abs(signed_error)  # Абсолютная погрешность
-    threshold = thresholds[key]  # Порог текущего коэффициента
-    mask = torch.abs(y) > threshold  # Допустимые наблюдения
-    relative_error = torch.full_like(y, float("nan"))
+        signed_error = y_pred - y  # Знаковая погрешность
+        absolute_error = torch.abs(signed_error)  # Абсолютная погрешность
+        threshold = thresholds[key]  # Порог текущего коэффициента
+        mask = torch.abs(y) > threshold  # Допустимые наблюдения
+        relative_error = torch.full_like(y, float("nan"))
 
-    relative_error[mask] = (
-    absolute_error[mask] / torch.abs(y[mask]) * 100
-    )
-    errors[key] = {
-    "signed": signed_error,
-    "absolute": absolute_error,
-    "relative": relative_error,
-    "relative_mask": mask
-    }
+        relative_error[mask] = (
+        absolute_error[mask] / torch.abs(y[mask]) * 100
+        )
+        errors[key] = {
+        "signed": signed_error,
+        "relative": relative_error,
+        "relative_mask": mask
+        }
 
     return errors  # Результаты расчёта всех погрешностей
 
