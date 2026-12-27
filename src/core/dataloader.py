@@ -40,12 +40,15 @@ def load_split(path):
     result = {}  # Словарь выборок
 
     for split_name, profiles in data.items():
-        names = []  # Список названий профилей текущей выборки
+        records = []  # Список названий профилей текущей выборки
 
         for profile in profiles:
-            names.append(profile["name"])  # Извлекаем название профиля
+           records.append({
+                "name": profile["name"],    # Название профиля
+                "group": profile["group"]   # Номер геометрической группы
+            })
 
-        result[split_name] = names  # Сохраняем список профилей
+        result[split_name] = records  # Сохраняем список профилей
 
     return result
 
@@ -123,10 +126,21 @@ def load_data(x_keys, y_keys, max_profiles=None):
 
             # Накопление массивов всех признаков
             blocks = {key: [] for key in all_keys}
+            
+            sample_metadata = {
+                "profile_name": [],  # Название профиля
+                "sample_index": [],  # Индекс расчётного случая
+                "group": [],         # Геометрическая группа
+                "Re": [],            # Исходное число Рейнольдса
+                "alpha": []          # Исходный угол атаки
+            }
 
             # Геометрические признаки без повторений по режимам
             profile_features = {key: [] for key in profile_keys}
-            for name in tqdm(profiles, desc=split_name):
+            for record in tqdm(profiles, desc=split_name):
+
+                name = record["name"]  # Название профиля
+                group_id = record["group"]  # Номер группы
 
                 profile = load_profile(archive, name)
 
@@ -136,7 +150,9 @@ def load_data(x_keys, y_keys, max_profiles=None):
                 # Создаём временное хранилище признаков профиля
                 rows = {key: [] for key in all_keys}
 
-                for sample in samples:
+
+
+                for sample_index, sample in enumerate(samples):
 
                     # Извлекаем все запрошенные признаки
                     features = extract_features(
@@ -146,6 +162,15 @@ def load_data(x_keys, y_keys, max_profiles=None):
                     # Накапливаем строки будущих массивов
                     for key in all_keys:
                         rows[key].append(features[key])
+
+                    # Сохраняем происхождение текущего наблюдения
+                    sample_metadata["profile_name"].append(name)
+                    sample_metadata["sample_index"].append(sample_index)
+                    sample_metadata["group"].append(group_id)
+
+                    # Сохраняем исходные параметры течения
+                    sample_metadata["Re"].append(sample["Re"])
+                    sample_metadata["alpha"].append(sample["alpha"])
 
                 for key in all_keys:
 
@@ -166,10 +191,25 @@ def load_data(x_keys, y_keys, max_profiles=None):
                 for key in all_keys
             }
 
+            sample_metadata["group"] = torch.tensor(
+            sample_metadata["group"], dtype=torch.int8)
+
+            sample_metadata["sample_index"] = torch.tensor(
+                sample_metadata["sample_index"], 
+                dtype=torch.int32
+            )
+
+            sample_metadata["Re"] = torch.tensor(
+                sample_metadata["Re"], dtype=torch.float64)
+
+            sample_metadata["alpha"] = torch.tensor(
+                sample_metadata["alpha"], dtype=torch.float64)
+
             # Сохраняем сформированную выборку
             datasets[split_name] = {
                 "X": {key: arrays[key] for key in x_keys},
                 "Y": {key: arrays[key] for key in y_keys},
+                "metadata": sample_metadata,
 
                 "profile_features": {
                     key: np.asarray(values, dtype=np.float64)
@@ -225,7 +265,8 @@ def normalize_data(datasets, methods):
         # Сохраняем нормализованную выборку
         result[split_name] = {
             "X": X,
-            "Y": Y
+            "Y": Y,
+            "metadata": data["metadata"]  # Передаём без нормализации
         }
     return result, stats  # Возвращаем выборки и статистику
 
@@ -248,7 +289,11 @@ def assemble_tensors(datasets, x_keys, y_keys):
         ).to(torch.float32)
 
         # Сохраняем сформированные тензоры
-        result[split_name] = {"X": X, "Y": Y}
+        result[split_name] = {
+            "X": X,
+            "Y": Y,
+            "metadata": data["metadata"]  # Сохраняем метаданные
+        }
 
     return result
 
@@ -338,14 +383,24 @@ def main():
     }
 
     # Запускаем полный пайплайн подготовки данных
-    datasets = dataloader(x_keys, y_keys, methods)
+    datasets = dataloader(x_keys, y_keys, methods, max_profiles=3)
 
     # Проверяем размерности и конечность значений
     for split_name, data in datasets.items():
 
         print(f"\n{split_name}")
 
-        for key, tensor in data.items():
+        for key in ("X", "Y"):
+            
+            tensor = data[key]  # Получаем только тензоры
+
+            N = data["X"].shape[0]  # Количество наблюдений
+
+            assert data["Y"].shape[0] == N
+
+            for key, values in data["metadata"].items():
+                assert len(values) == N, f"Metadata mismatch: {key}"
+                print(key, len(values))
 
             # Выводим размерность, тип и конечность значений
             print(
