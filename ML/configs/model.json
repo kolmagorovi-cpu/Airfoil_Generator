@@ -3,20 +3,20 @@
   "output_size": 3,
   "hidden_layers": [
     {
-      "neurons": 128,
-      "activation": "relu",
+      "neurons": 32,
+      "activation": "silu",
       "normalization": null,
       "dropout": 0.0
     },
     {
-      "neurons": 128,
-      "activation": "relu",
+      "neurons": 32,
+      "activation": "silu",
       "normalization": null,
       "dropout": 0.0
     },
     {
-      "neurons": 64,
-      "activation": "relu",
+      "neurons": 32,
+      "activation": "silu",
       "normalization": null,
       "dropout": 0.0
     }

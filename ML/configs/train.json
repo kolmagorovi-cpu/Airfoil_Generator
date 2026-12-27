@@ -1,7 +1,7 @@
 {
     "seed": 42,
-    "device": "auto",
-    "epochs": 2,
+    "device": "cuda",
+    "epochs": 200,
     "batch_size": 1024,
     "optimizer": {
         "name": "adam",

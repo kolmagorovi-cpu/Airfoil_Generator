@@ -1,14 +1,9 @@
 import numpy as np
-import scipy as sp
 from shapely.geometry import LineString
-import pandas as pd
-import matplotlib as plt
-
 from pathlib import Path
 
 #Корневая папка проекта
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
 # Папка с профилями
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
 Rejected_DIR = PROJECT_ROOT / "data" / "rejected"
