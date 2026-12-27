@@ -34,6 +34,7 @@ def calculate_errors(
         errors[key] = {
         "signed": signed_error,
         "relative": relative_error,
+        "absolute": absolute_error,  # Абсолютная погрешность
         "relative_mask": mask
         }
 
